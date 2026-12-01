@@ -10,7 +10,7 @@ from drf_spectacular.utils import extend_schema
 from rest_framework import generics, serializers, status
 from rest_framework.response import Response
 
-from apps.monthlies.invoices import validate_open_invoice
+from apps.monthlies.invoices import invoice_months_for
 from apps.monthlies.models import Monthly, MonthlySettlement
 from apps.monthlies.serializers import (
     MonthlySerializer,
@@ -63,7 +63,9 @@ class MonthlyStatusMixin(MonthlyQuerysetMixin):
             .prefetch_related(
                 Prefetch(
                     "settlements",
-                    queryset=MonthlySettlement.objects.filter(month=month),
+                    queryset=MonthlySettlement.objects.filter(month=month).prefetch_related(
+                        "transactions"
+                    ),
                     to_attr="month_settlements",
                 )
             )
@@ -150,6 +152,11 @@ class MonthlySettle(MonthlyQuerysetMixin, generics.GenericAPIView):
             raise serializers.ValidationError({"month": "Não há vencimento neste mês."})
 
         amount = data.get("amount", monthly.amount)
+        installments = data["installments"]
+        if installments > 1 and not monthly.invoice_id:
+            raise serializers.ValidationError(
+                {"installments": "O parcelamento exige uma mensalidade vinculada à fatura."}
+            )
         if monthly.is_invoice:
             amount = monthly.invoice_items.filter(invoice_month=month).aggregate(
                 total=Sum("amount")
@@ -163,9 +170,15 @@ class MonthlySettle(MonthlyQuerysetMixin, generics.GenericAPIView):
             if "amount" in data and data["amount"] != amount:
                 raise serializers.ValidationError({"amount": "Informe o valor total da fatura."})
 
+        cents, remainder = divmod(int(amount * 100), installments)
+        if cents == 0:
+            raise serializers.ValidationError(
+                {"installments": "Cada parcela deve ter pelo menos R$ 0,01."}
+            )
+        invoice_months = [None]
         if monthly.invoice_id:
             invoice = Monthly.objects.select_for_update().get(pk=monthly.invoice_id)
-            validate_open_invoice(invoice, month)
+            invoice_months = invoice_months_for(invoice, data["settled_on"], installments, month)
 
         settlement = monthly.settlements.create(
             month=month,
@@ -173,18 +186,31 @@ class MonthlySettle(MonthlyQuerysetMixin, generics.GenericAPIView):
             type=monthly.type,
             amount=amount,
             settled_on=data["settled_on"],
+            installments=installments,
         )
-        Transaction.objects.create(
-            user=monthly.user,
-            type=settlement.type,
-            amount=settlement.amount,
-            bank=data["bank"],
-            category="Fatura" if monthly.is_invoice else "Mensalidade",
-            description=monthly.name,
-            occurred_at=timezone.make_aware(datetime.combine(settlement.settled_on, time.min)),
-            invoice_id=monthly.invoice_id,
-            invoice_month=month if monthly.invoice_id else None,
-            monthly_settlement=settlement if monthly.invoice_id or monthly.is_invoice else None,
+        occurred_at = timezone.make_aware(datetime.combine(settlement.settled_on, time.min))
+        Transaction.objects.bulk_create(
+            [
+                Transaction(
+                    user=monthly.user,
+                    type=settlement.type,
+                    amount=Decimal(cents + (index <= remainder)).scaleb(-2),
+                    bank=data["bank"],
+                    category="Fatura" if monthly.is_invoice else "Mensalidade",
+                    description=(
+                        f"{monthly.name} ({index}/{installments})"
+                        if installments > 1
+                        else monthly.name
+                    ),
+                    occurred_at=occurred_at,
+                    invoice_id=monthly.invoice_id,
+                    invoice_month=invoice_month,
+                    monthly_settlement=settlement
+                    if monthly.invoice_id or monthly.is_invoice
+                    else None,
+                )
+                for index, invoice_month in enumerate(invoice_months, start=1)
+            ]
         )
         return Response(
             MonthlySettlementSerializer(settlement).data, status=status.HTTP_201_CREATED

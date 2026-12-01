@@ -48,12 +48,12 @@ class Transaction(models.Model):
         related_name="invoice_items",
     )
     invoice_month = models.DateField(null=True, blank=True)
-    monthly_settlement = models.OneToOneField(
+    monthly_settlement = models.ForeignKey(
         "monthlies.MonthlySettlement",
         on_delete=models.SET_NULL,
         null=True,
         blank=True,
-        related_name="invoice_transaction",
+        related_name="transactions",
     )
 
     # Creation timestamp

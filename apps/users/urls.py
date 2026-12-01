@@ -7,6 +7,7 @@ from apps.users.views import (
     AdminMessageDetail,
     AdminMessageList,
     AdminUserList,
+    AdminUserResetData,
     AdminUserStatus,
     ContactMessageCreate,
     CurrentUserDetail,
@@ -25,6 +26,7 @@ urlpatterns = [
     path("admin/messages/<int:pk>/", AdminMessageDetail.as_view(), name="admin-message"),
     path("admin/", AdminUserList.as_view(), name="admin-users"),
     path("admin/<uuid:pk>/status/", AdminUserStatus.as_view(), name="admin-user-status"),
+    path("admin/<uuid:pk>/data/", AdminUserResetData.as_view(), name="admin-user-reset-data"),
     path("external-create/", ExternalUserCreate.as_view(), name="external-user-create"),
     path("current/", CurrentUserDetail.as_view(), name="current-user-detail"),
 ]

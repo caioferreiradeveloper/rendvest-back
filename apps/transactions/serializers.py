@@ -3,7 +3,7 @@ from django.utils import timezone
 from rest_framework import serializers
 
 # App imports
-from apps.monthlies.invoices import InvoiceField, validate_open_invoice
+from apps.monthlies.invoices import InvoiceField, invoice_months_for, validate_open_invoice
 from apps.monthlies.models import Monthly
 from apps.transactions.models import Transaction
 from core.enums import Type
@@ -68,7 +68,10 @@ class TransactionSerializer(serializers.ModelSerializer):
             .select_for_update()
         }
         if old_invoice_id:
-            validate_open_invoice(invoices[old_invoice_id], instance.invoice_month)
+            old_invoice = invoices.get(old_invoice_id)
+            if old_invoice is None:
+                raise serializers.ValidationError({"invoice": "Fatura indisponível."})
+            validate_open_invoice(old_invoice, instance.invoice_month)
 
         if invoice_id is None:
             attrs["invoice_month"] = None
@@ -79,11 +82,16 @@ class TransactionSerializer(serializers.ModelSerializer):
         invoice = invoices.get(invoice_id)
         if invoice is None:
             raise serializers.ValidationError({"invoice": "Fatura indisponível."})
-        if "invoice_month" not in attrs and invoice_id == old_invoice_id:
+        occurred_at = attrs.get("occurred_at", getattr(instance, "occurred_at", None))
+        same_charge_date = invoice_id == old_invoice_id and (
+            timezone.localdate(occurred_at) == timezone.localdate(instance.occurred_at)
+        )
+        if same_charge_date and ("invoice_month" not in attrs or invoice.closing_day is not None):
             month = instance.invoice_month
-        if month is None:
-            occurred_at = attrs.get("occurred_at", getattr(instance, "occurred_at", None))
-            month = timezone.localdate(occurred_at).replace(day=1)
-        validate_open_invoice(invoice, month)
+        else:
+            charged_on = timezone.localdate(occurred_at)
+            if invoice.closing_day is None and month is None:
+                month = charged_on.replace(day=1)
+            month = invoice_months_for(invoice, charged_on, legacy_month=month)[0]
         attrs["invoice_month"] = month
         return attrs
