@@ -4,15 +4,20 @@ from django.db import transaction
 from django.db.models import Count, Q
 from django.shortcuts import get_object_or_404
 from drf_spectacular.utils import OpenApiParameter, extend_schema
-from rest_framework import generics, permissions, serializers
+from rest_framework import generics, permissions, serializers, status
 from rest_framework.exceptions import PermissionDenied
 from rest_framework.response import Response
 from rest_framework.throttling import ScopedRateThrottle
 from rest_framework.views import APIView
 
+from apps.debtors.models import Debtor
+from apps.goals.models import Goal
+from apps.investments.models import Investment
+from apps.loans.models import Loan
+from apps.monthlies.models import Monthly
+from apps.notifications.models import Notification, NotificationRead
+from apps.transactions.models import Transaction
 from apps.users.models import ContactMessage
-
-# App imports
 from apps.users.serializers import (
     AdminDashboardSerializer,
     AdminUserSerializer,
@@ -21,6 +26,7 @@ from apps.users.serializers import (
     UserSerializer,
     UserStatusSerializer,
 )
+from apps.wishlist.models import WishlistItem
 
 User = get_user_model()
 
@@ -83,6 +89,30 @@ class AdminUserStatus(generics.GenericAPIView):
 
         user.save(update_fields=["is_active", "pending_approval"])
         return Response(AdminUserSerializer(user, context=self.get_serializer_context()).data)
+
+
+class AdminUserResetData(generics.GenericAPIView):
+    permission_classes = [permissions.IsAdminUser]
+    queryset = User.objects.all()
+
+    @extend_schema(responses={204: None})
+    @transaction.atomic
+    def delete(self, request, pk):
+        user = get_object_or_404(self.get_queryset().select_for_update(), pk=pk)
+        if not AdminUserSerializer.user_can_manage(request.user, user):
+            raise PermissionDenied()
+
+        # Payments protect their transactions, and transactions restrict invoice deletion.
+        Loan.objects.filter(user=user).delete()
+        Transaction.objects.filter(user=user).delete()
+        Monthly.objects.filter(user=user).delete()
+        Debtor.objects.filter(user=user).delete()
+        Investment.objects.filter(user=user).delete()
+        WishlistItem.objects.filter(user=user).delete()
+        Goal.objects.filter(user=user).delete()
+        NotificationRead.objects.filter(user=user).delete()
+        Notification.objects.filter(recipient=user).delete()
+        return Response(status=status.HTTP_204_NO_CONTENT)
 
 
 class ContactMessageCreate(generics.CreateAPIView):

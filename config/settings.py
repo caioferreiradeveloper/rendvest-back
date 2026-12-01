@@ -68,6 +68,7 @@ INSTALLED_APPS = [
     "apps.debtors",
     "apps.monthlies",
     "apps.wishlist",
+    "apps.goals",
     "apps.investments",
     "apps.notifications",
 ]

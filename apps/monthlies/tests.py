@@ -102,7 +102,7 @@ class MonthlyApiTests(APITestCase):
         self.assertEqual(self.client.get(list_url).data["count"], 0)
         self.assertEqual(self.client.post(settle_url, {"month": "2026-01"}).status_code, 404)
 
-    def create_invoice(self):
+    def create_invoice(self, **overrides):
         response = self.client.post(
             reverse("monthlies:monthly-create"),
             {
@@ -110,12 +110,75 @@ class MonthlyApiTests(APITestCase):
                 "type": "expense",
                 "is_invoice": True,
                 "start_date": "2026-01-10",
+                **overrides,
             },
             format="json",
         )
         self.assertEqual(response.status_code, 201, response.data)
         self.assertEqual(response.data["invoice_total"], "0.00")
         return response.data["id"]
+
+    def test_invoice_closes_in_previous_month_and_uses_local_charge_date(self):
+        invoice = self.create_invoice(due_day=10, closing_day=31)
+        detail = reverse("monthlies:monthly-detail", args=[invoice])
+        march = self.client.get(detail, {"month": "2026-03"}).data
+        self.assertEqual(march["due_date"], "2026-03-10")
+        self.assertEqual(march["closing_date"], "2026-02-28")
+
+        create = reverse("transactions:transaction-create")
+        for occurred_at, cycle in (
+            ("2026-03-01T02:59:00Z", "2026-03"),
+            ("2026-03-01T03:00:00Z", "2026-04"),
+        ):
+            with self.subTest(occurred_at=occurred_at):
+                response = self.client.post(
+                    create,
+                    {
+                        "type": "expense",
+                        "amount": "100.00",
+                        "category": "Mercado",
+                        "occurred_at": occurred_at,
+                        "invoice": invoice,
+                        "invoice_month": "2026-02",
+                    },
+                    format="json",
+                )
+                self.assertEqual(response.status_code, 201, response.data)
+                self.assertEqual(response.data["invoice_month"], cycle)
+
+    def test_monthly_installments_roll_over_and_preserve_total_in_cents(self):
+        invoice = self.create_invoice(due_day=20, closing_day=10)
+        monthly = self.create_monthly(invoice=invoice, amount="138.01")
+        settle = reverse("monthlies:monthly-settle", args=[monthly])
+        payload = {"month": "2026-12", "settled_on": "2026-12-11", "installments": 2}
+        response = self.client.post(settle, payload)
+        self.assertEqual(response.status_code, 201, response.data)
+        self.assertEqual(response.data["amount"], "138.01")
+        self.assertEqual(response.data["invoice_months"], ["2027-01", "2027-02"])
+        self.assertEqual(self.client.post(settle, payload).status_code, 400)
+        self.assertEqual(Transaction.objects.filter(invoice=invoice).count(), 2)
+        detail = reverse("monthlies:monthly-detail", args=[invoice])
+        for month, amount in [("2026-12", "0.00"), ("2027-01", "69.01"), ("2027-02", "69.00")]:
+            with self.subTest(month=month):
+                self.assertEqual(
+                    self.client.get(detail, {"month": month}).data["invoice_total"], amount
+                )
+        delete = reverse(
+            "transactions:transaction-delete",
+            args=[Transaction.objects.filter(invoice=invoice).first().pk],
+        )
+        self.assertEqual(self.client.delete(delete).status_code, 400)
+
+    def test_monthly_installments_fail_atomically_if_invoice_ends_too_soon(self):
+        invoice = self.create_invoice(due_day=20, closing_day=10, end_date="2026-04-20")
+        monthly = self.create_monthly(invoice=invoice)
+        settle = reverse("monthlies:monthly-settle", args=[monthly])
+        response = self.client.post(
+            settle, {"month": "2026-03", "settled_on": "2026-03-11", "installments": 2}
+        )
+        self.assertEqual(response.status_code, 400, response.data)
+        self.assertFalse(MonthlySettlement.objects.exists())
+        self.assertFalse(Transaction.objects.exists())
 
     def test_invoice_counts_direct_and_recurring_expenses_only_after_payment(self):
         invoice = self.create_invoice()

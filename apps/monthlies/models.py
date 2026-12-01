@@ -3,12 +3,22 @@ from calendar import monthrange
 from decimal import Decimal
 
 from django.conf import settings
-from django.core.validators import MinValueValidator
+from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models
 
 from core.enums import Type
 
 MIN_AMOUNT = Decimal("0.01")
+MAX_INSTALLMENTS = 120
+
+
+def move_month(month, offset):
+    year, month_index = divmod(month.year * 12 + month.month - 1 + offset, 12)
+    return month.replace(year=year, month=month_index + 1, day=1)
+
+
+def day_of_month(month, day):
+    return month.replace(day=min(day, monthrange(month.year, month.month)[1]))
 
 
 class Monthly(models.Model):
@@ -31,6 +41,12 @@ class Monthly(models.Model):
     )
     start_date = models.DateField()
     end_date = models.DateField(null=True, blank=True)
+    due_day = models.PositiveSmallIntegerField(
+        null=True, blank=True, validators=[MinValueValidator(1), MaxValueValidator(31)]
+    )
+    closing_day = models.PositiveSmallIntegerField(
+        null=True, blank=True, validators=[MinValueValidator(1), MaxValueValidator(31)]
+    )
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -58,11 +74,19 @@ class Monthly(models.Model):
         ]
 
     def due_date_for(self, month):
-        last_day = monthrange(month.year, month.month)[1]
-        due_date = month.replace(day=min(self.start_date.day, last_day))
+        due_date = day_of_month(month, self.due_day or self.start_date.day)
         if due_date < self.start_date or (self.end_date and due_date > self.end_date):
             return None
         return due_date
+
+    def closing_date_for(self, month):
+        if not self.closing_day or self.due_date_for(month) is None:
+            return None
+        if self.closing_day > (self.due_day or self.start_date.day):
+            if month.year == 1 and month.month == 1:
+                return None
+            month = move_month(month, -1)
+        return day_of_month(month, self.closing_day)
 
 
 class MonthlySettlement(models.Model):
@@ -76,6 +100,7 @@ class MonthlySettlement(models.Model):
         validators=[MinValueValidator(MIN_AMOUNT)],
     )
     settled_on = models.DateField()
+    installments = models.PositiveSmallIntegerField(default=1)
 
     class Meta:
         constraints = [
