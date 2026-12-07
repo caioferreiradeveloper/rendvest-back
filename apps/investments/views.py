@@ -1,9 +1,11 @@
+from django.db import transaction
 from django.utils.text import slugify
 from drf_spectacular.utils import extend_schema
 from rest_framework.generics import ListCreateAPIView
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from .cashflow import record_purchase
 from .catalog import list_funds, list_stocks
 from .models import Investment
 from .quotes import get_quote
@@ -67,5 +69,6 @@ class InvestmentListCreateView(ListCreateAPIView):
     def get_queryset(self):
         return Investment.objects.filter(user=self.request.user, type=Investment.Type.FII)
 
+    @transaction.atomic
     def perform_create(self, serializer):
-        serializer.save(user=self.request.user)
+        record_purchase(serializer, user=self.request.user, category="Compra de FII")

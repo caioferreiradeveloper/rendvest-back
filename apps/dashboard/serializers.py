@@ -63,9 +63,22 @@ class RecentTransaction(serializers.Serializer):
     occurred_at = serializers.DateTimeField()
 
 
+class PortfolioAllocation(serializers.Serializer):
+    id = serializers.CharField()
+    category = serializers.CharField()
+    amount = Money()
+
+
+class InvestmentMetrics(serializers.Serializer):
+    total_invested = Money()
+    balance = Money()
+    allocation = PortfolioAllocation(many=True)
+
+
 class Dashboard(serializers.Serializer):
     as_of = serializers.DateField()
     transactions = TransactionMetrics()
+    investments = InvestmentMetrics()
     loans = LoanMetrics()
     debtors = DebtorMetrics()
     wishlist = WishlistMetrics()

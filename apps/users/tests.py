@@ -32,27 +32,60 @@ class UserProfileTests(APITestCase):
 
     # Verifies that unauthenticated users cannot access their profile
     def test_profile_requires_authentication(self):
-        response = self.client.get(reverse("users:me"))
+        response = self.client.get(reverse("users:current-user-detail"))
         self.assertEqual(response.status_code, status.HTTP_401_UNAUTHORIZED)
 
-    # Verifies that users can update their own profile but cannot modify their email
-    def test_user_can_update_own_profile_but_not_email(self):
+    def test_user_can_update_own_profile_without_changing_privileges(self):
         self.client.force_authenticate(self.user)
         response = self.client.patch(
-            reverse("users:me"),
-            {"first_name": "Updated", "email": "attacker@example.com"},
+            reverse("users:current-user-detail"),
+            {"first_name": "Updated", "email": "UPDATED@example.com", "is_staff": True},
         )
 
         self.assertEqual(response.status_code, status.HTTP_200_OK)
-        self.assertEqual(response.data["first_name"], "Updated")
-        self.assertEqual(response.data["email"], "user@example.com")
+        self.user.refresh_from_db()
+        self.assertEqual(self.user.first_name, "Updated")
+        self.assertEqual(self.user.email, "updated@example.com")
+        self.assertFalse(self.user.is_staff)
+
+    def test_profile_rejects_email_used_by_another_user(self):
+        User.objects.create_user(email="taken@example.com")
+        self.client.force_authenticate(self.user)
+        response = self.client.patch(
+            reverse("users:current-user-detail"), {"email": "TAKEN@example.com"}
+        )
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
         self.user.refresh_from_db()
         self.assertEqual(self.user.email, "user@example.com")
+
+    def test_password_change_requires_current_password_and_confirmation(self):
+        self.client.force_authenticate(self.user)
+        url = reverse("users:current-user-password")
+        payload = {
+            "current_password": "SecurePassword123!",
+            "new_password": "DifferentStrongPass456!",
+            "confirm_password": "DifferentStrongPass456!",
+        }
+        for invalid in (
+            {"current_password": "incorrect"},
+            {"confirm_password": "mismatch"},
+            {"new_password": "123", "confirm_password": "123"},
+        ):
+            response = self.client.post(url, {**payload, **invalid})
+            self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+            self.user.refresh_from_db()
+            self.assertTrue(self.user.check_password(payload["current_password"]))
+
+        response = self.client.post(url, payload)
+        self.assertEqual(response.status_code, status.HTTP_204_NO_CONTENT)
+        self.user.refresh_from_db()
+        self.assertTrue(self.user.check_password(payload["new_password"]))
+        self.assertFalse(self.user.check_password(payload["current_password"]))
 
     # Verifies that user registration is accessible through the users URL namespace
     def test_registration_is_available_under_users_namespace(self):
         response = self.client.post(
-            reverse("users:register"),
+            reverse("users:external-user-create"),
             {"email": "new@example.com", "password": "AnotherSecure123!"},
         )
         self.assertEqual(response.status_code, status.HTTP_201_CREATED)

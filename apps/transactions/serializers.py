@@ -28,10 +28,11 @@ class TransactionSerializer(serializers.ModelSerializer):
             "occurred_at",
             "invoice",
             "invoice_month",
+            "investment_generated",
             "created_at",
             "updated_at",
         ]
-        read_only_fields = ["id", "created_at", "updated_at"]
+        read_only_fields = ["id", "created_at", "updated_at", "investment_generated"]
 
     # Ensures the transaction amount is positive
     def validate_amount(self, value):
@@ -41,6 +42,8 @@ class TransactionSerializer(serializers.ModelSerializer):
 
     def validate(self, attrs):
         instance = self.instance
+        if instance and instance.investment_generated:
+            raise serializers.ValidationError("Este lançamento foi gerado pelos investimentos.")
         if instance and instance.monthly_settlement_id:
             raise serializers.ValidationError(
                 "Este lançamento foi gerado pela baixa da mensalidade."

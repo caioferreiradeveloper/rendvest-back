@@ -12,7 +12,7 @@ from rest_framework.views import APIView
 
 from apps.debtors.models import Debtor
 from apps.goals.models import Goal
-from apps.investments.models import Investment
+from apps.investments.models import FundIncome, Investment
 from apps.loans.models import Loan
 from apps.monthlies.models import Monthly
 from apps.notifications.models import Notification, NotificationRead
@@ -22,8 +22,9 @@ from apps.users.serializers import (
     AdminDashboardSerializer,
     AdminUserSerializer,
     ContactMessageSerializer,
+    PasswordChangeSerializer,
+    ProfileSerializer,
     RegistrationSerializer,
-    UserSerializer,
     UserStatusSerializer,
 )
 from apps.wishlist.models import WishlistItem
@@ -42,10 +43,25 @@ class ExternalUserCreate(generics.CreateAPIView):
 
 # API view responsible for retrieving and updating the authenticated user's profile
 class CurrentUserDetail(generics.RetrieveUpdateAPIView):
-    serializer_class = UserSerializer
+    serializer_class = ProfileSerializer
 
     def get_object(self):
         return self.request.user
+
+
+class CurrentUserPassword(generics.GenericAPIView):
+    serializer_class = PasswordChangeSerializer
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = "password_change"
+
+    @extend_schema(responses={204: None})
+    @transaction.atomic
+    def post(self, request):
+        user = get_object_or_404(User.objects.select_for_update(), pk=request.user.pk)
+        serializer = self.get_serializer(instance=user, data=request.data)
+        serializer.is_valid(raise_exception=True)
+        serializer.save()
+        return Response(status=status.HTTP_204_NO_CONTENT)
 
 
 class AdminUserList(generics.ListAPIView):
@@ -107,6 +123,7 @@ class AdminUserResetData(generics.GenericAPIView):
         Transaction.objects.filter(user=user).delete()
         Monthly.objects.filter(user=user).delete()
         Debtor.objects.filter(user=user).delete()
+        FundIncome.objects.filter(user=user).delete()
         Investment.objects.filter(user=user).delete()
         WishlistItem.objects.filter(user=user).delete()
         Goal.objects.filter(user=user).delete()
