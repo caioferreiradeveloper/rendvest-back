@@ -11,6 +11,7 @@ from apps.users.views import (
     AdminUserStatus,
     ContactMessageCreate,
     CurrentUserDetail,
+    CurrentUserPassword,
     ExternalUserCreate,
 )
 
@@ -29,4 +30,5 @@ urlpatterns = [
     path("admin/<uuid:pk>/data/", AdminUserResetData.as_view(), name="admin-user-reset-data"),
     path("external-create/", ExternalUserCreate.as_view(), name="external-user-create"),
     path("current/", CurrentUserDetail.as_view(), name="current-user-detail"),
+    path("current/password/", CurrentUserPassword.as_view(), name="current-user-password"),
 ]

@@ -12,6 +12,8 @@ from apps.transactions.models import Transaction
 from apps.wishlist.models import WishlistItem
 from core.enums import Type
 
+from .portfolio import portfolio_metrics
+
 ZERO = Decimal("0.00")
 
 
@@ -170,6 +172,7 @@ def build_dashboard(user, bank=""):
     )
     return {
         "as_of": today,
+        "investments": portfolio_metrics(user, today),
         "transactions": transactions,
         "loans": loan_metrics(user, today, month, now),
         "debtors": debtors,

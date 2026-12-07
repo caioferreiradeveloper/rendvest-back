@@ -8,6 +8,7 @@ from django.utils import timezone
 from rest_framework.test import APITestCase
 
 from apps.debtors.models import Debtor
+from apps.investments.models import FixedIncomeEntry, Investment
 from apps.loans.models import Loan, LoanPayment
 from apps.monthlies.models import Monthly, MonthlySettlement
 from apps.transactions.models import Transaction
@@ -163,3 +164,68 @@ class DashboardTests(APITestCase):
         )
         self.assertEqual(filtered.json()["transactions"]["balance"], "800.00")
         self.assertEqual(filtered.json()["loans"], summary["loans"])
+
+    def test_portfolio_uses_recorded_principal_and_net_confirmed_yield(self):
+        user = get_user_model().objects.create_user(email="portfolio-dashboard@example.com")
+        other = get_user_model().objects.create_user(email="other-portfolio-dashboard@example.com")
+        self.client.force_authenticate(user)
+        today = timezone.localdate()
+        cdb = Investment.objects.create(
+            user=user,
+            type=Investment.Type.FIXED,
+            asset="CDB",
+            bank="Outro banco",
+            amount=1000,
+            indexer="cdi",
+            rate=100,
+            reference_rate=12,
+            invested_at=today,
+        )
+        Investment.objects.create(
+            user=user,
+            type=Investment.Type.TREASURY,
+            asset="Tesouro Selic 2030",
+            amount=500,
+            invested_at=today,
+            maturity_date=today + timedelta(days=100),
+        )
+        Investment.objects.create(
+            user=user,
+            type=Investment.Type.FII,
+            asset="HGLG11",
+            amount=100,
+            invested_at=today,
+        )
+        Investment.objects.create(
+            user=user,
+            type=Investment.Type.FIXED,
+            asset="LCI prefixada",
+            indexer="prefixado",
+            amount=200,
+            invested_at=today,
+        )
+        Investment.objects.create(
+            user=other,
+            type=Investment.Type.FIXED,
+            asset="CDB",
+            amount=999,
+            invested_at=today,
+        )
+        FixedIncomeEntry.objects.create(investment=cdb, kind="return", date=today, amount=15)
+        FixedIncomeEntry.objects.create(investment=cdb, kind="out_yield", date=today, amount=5)
+
+        data = self.client.get(reverse("dashboard"), {"bank": "itau"}).data["investments"]
+        self.assertEqual(data["total_invested"], "1800.00")
+        self.assertEqual(data["balance"], "1810.00")
+        allocation = {item["id"]: item["amount"] for item in data["allocation"]}
+        self.assertEqual(
+            allocation,
+            {
+                "cdi": "1010.00",
+                "treasury_selic": "500.00",
+                "fii": "100.00",
+                "fixed": "200.00",
+                "stock": "0.00",
+                "treasury": "0.00",
+            },
+        )

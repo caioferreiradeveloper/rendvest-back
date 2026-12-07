@@ -83,6 +83,8 @@ class TransactionDelete(generics.DestroyAPIView):
         return super().destroy(request, *args, **kwargs)
 
     def perform_destroy(self, instance):
+        if instance.investment_generated:
+            raise serializers.ValidationError("Este lançamento foi gerado pelos investimentos.")
         if instance.monthly_settlement_id:
             raise serializers.ValidationError(
                 "Este lançamento foi gerado pela baixa da mensalidade."

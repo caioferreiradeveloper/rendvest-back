@@ -153,6 +153,7 @@ REST_FRAMEWORK = {
         "auth_register": "5/hour",
         "contact_message": "5/hour",
         "auth_login": "5/minute",
+        "password_change": "5/minute",
         "auth_refresh": "30/minute",
         "auth_logout": "10/minute",
         "investment_research": "60/minute",

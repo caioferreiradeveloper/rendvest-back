@@ -158,6 +158,9 @@ class InvestmentTests(APITestCase):
         self.assertEqual(response.data["amount"], "250.75")
         self.assertEqual(response.data["type"], "fii")
         self.assertEqual(response.data["asset"], "HGLG11")
+        purchase = Investment.objects.get(pk=response.data["id"])
+        self.assertEqual(purchase.purchase_transaction.type, "expense")
+        self.assertEqual(str(purchase.purchase_transaction.amount), "250.75")
 
         Investment.objects.create(
             user=self.user, type="stock", asset="PETR4", amount="100", invested_at="2025-01-02"
